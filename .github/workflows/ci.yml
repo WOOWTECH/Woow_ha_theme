@@ -47,7 +47,11 @@ jobs:
       - name: Glass themes are up to date with their tokens
         run: |
           python scripts/build_glass_themes.py
-          if ! git diff --exit-code -- themes/; then
+          # git status, not git diff: a theme file the script creates is untracked, and git diff does not show it.
+          drift="$(git status --porcelain --untracked-files=all -- themes/)"
+          if [ -n "${drift}" ]; then
+            printf '%s\n' "${drift}"
+            git diff -- themes/
             echo "::error title=Glass themes::themes/ differs from scripts/build_glass_themes.py output; run it and commit the result"
             exit 1
           fi
@@ -56,6 +60,6 @@ jobs:
       - name: Combined theme builds
         run: |
           python scripts/build_combined_theme.py
-          if ! git diff --quiet -- themes/woow_ha_themes.yaml; then
+          if [ -n "$(git status --porcelain -- themes/woow_ha_themes.yaml)" ]; then
             echo "::warning title=Combined theme::themes/woow_ha_themes.yaml is not rebuilt; build-combined-theme.yml commits it after the merge"
           fi
