@@ -1,0 +1,61 @@
+name: CI
+
+# Light build checks of the theme collection (WOOW pipeline component-updates/396, Q604):
+# - scripts/build_glass_themes.py regenerates the glass themes from sources/glass.tokens.yaml (with its own
+#   self-check); the committed themes must equal its output;
+# - scripts/check_glass_contrast.py, the contrast gate of those themes;
+# - scripts/build_combined_theme.py parses every themes/*.yaml and rebuilds themes/woow_ha_themes.yaml, the one
+#   file HACS installs (hacs.json filename). A difference is only a warning here: build-combined-theme.yml
+#   commits the rebuilt file after the merge.
+# Per Q598 the job becomes a required check after a week of stable runs.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and check themes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet PyYAML==6.0.3
+      - name: hacs.json names a file in themes/
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+          name = json.loads(pathlib.Path('hacs.json').read_text(encoding='utf-8'))['filename']
+          if not (pathlib.Path('themes') / name).is_file():
+              print(f'::error title=hacs.json::filename {name} is not in themes/'); sys.exit(1)
+          print(f'hacs.json filename: themes/{name}')
+          PY
+      - name: Glass themes are up to date with their tokens
+        run: |
+          python scripts/build_glass_themes.py
+          if ! git diff --exit-code -- themes/; then
+            echo "::error title=Glass themes::themes/ differs from scripts/build_glass_themes.py output; run it and commit the result"
+            exit 1
+          fi
+      - name: Glass contrast check
+        run: python scripts/check_glass_contrast.py
+      - name: Combined theme builds
+        run: |
+          python scripts/build_combined_theme.py
+          if ! git diff --quiet -- themes/woow_ha_themes.yaml; then
+            echo "::warning title=Combined theme::themes/woow_ha_themes.yaml is not rebuilt; build-combined-theme.yml commits it after the merge"
+          fi
